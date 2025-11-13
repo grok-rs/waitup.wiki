@@ -1,549 +1,368 @@
-# Troubleshooting Guide
+# Troubleshooting
 
-This guide helps you diagnose and resolve common issues when using waitup.
+Common issues and solutions for waitup.
 
 ## Quick Diagnostics
 
-Before diving into specific issues, try these general diagnostic steps:
+```bash
+# Test basic connectivity
+waitup localhost:80 --timeout 5s
 
-1. **Test basic connectivity**: `waitup localhost:80 --timeout 5s`
-2. **Enable verbose output**: Add `--verbose` to see detailed progress
-3. **Check network basics**: `ping hostname` or `telnet hostname port`
-4. **Verify target syntax**: Ensure proper `host:port` or URL format
+# Enable verbose output
+waitup hostname:port --verbose
 
-## Common Issues and Solutions
-
-### Connection Issues
-
-#### "Connection refused" Error
-
-**Symptoms:**
-```
-Error: Connection failed: Connection refused (os error 111)
+# Check network basics
+ping hostname
+telnet hostname port
 ```
 
-**Causes & Solutions:**
+## Connection Issues
 
-1. **Service not running**
-   ```bash
-   # Check if service is listening
-   ss -tulpn | grep :PORT
-   netstat -tulpn | grep :PORT
-   ```
+### Connection Refused
 
-2. **Wrong hostname/IP**
-   ```bash
-   # Test DNS resolution
-   nslookup hostname
-   dig hostname
-
-   # Try IP directly
-   waitup 192.168.1.100:8080 --timeout 10s
-   ```
-
-3. **Firewall blocking connection**
-   ```bash
-   # Test from same machine
-   waitup localhost:8080
-
-   # Check firewall rules
-   sudo iptables -L
-   sudo ufw status
-   ```
-
-4. **Service binding to localhost only**
-   ```bash
-   # Service might only bind to 127.0.0.1
-   waitup 127.0.0.1:8080 instead of hostname:8080
-   ```
-
-#### "Connection timed out" Error
-
-**Symptoms:**
 ```
-Error: Connection failed: Connection timed out (os error 110)
+Error: Connection refused (os error 111)
 ```
 
 **Solutions:**
+```bash
+# Check if service is running
+ss -tulpn | grep :PORT
+netstat -tulpn | grep :PORT
 
-1. **Increase connection timeout**
-   ```bash
-   waitup slow-service:8080 --connection-timeout 30s
-   ```
+# Test DNS resolution
+nslookup hostname
+dig hostname
 
-2. **Check network latency**
-   ```bash
-   ping hostname
-   traceroute hostname
-   ```
+# Try IP directly
+waitup 192.168.1.100:8080
 
-3. **Verify service is responsive**
-   ```bash
-   # Use verbose mode to see retry attempts
-   waitup hostname:8080 --verbose
-   ```
-
-#### "Name resolution failed" Error
-
-**Symptoms:**
+# Check firewall
+sudo iptables -L
+sudo ufw status
 ```
-Error: Invalid target: Name resolution failed
+
+### Connection Timeout
+
+```
+Error: Connection timed out (os error 110)
 ```
 
 **Solutions:**
+```bash
+# Increase timeout
+waitup hostname:8080 --connection-timeout 30s --timeout 120s
 
-1. **Check DNS configuration**
-   ```bash
-   # Test DNS resolution
-   nslookup hostname
-   dig hostname
+# Check latency
+ping hostname
+traceroute hostname
 
-   # Try with IP address instead
-   waitup 192.168.1.100:8080
-   ```
-
-2. **Use localhost for local services**
-   ```bash
-   waitup localhost:8080
-   waitup 127.0.0.1:8080
-   ```
-
-3. **Check /etc/hosts for local entries**
-   ```bash
-   cat /etc/hosts | grep hostname
-   ```
-
-### HTTP/HTTPS Issues
-
-#### "HTTP request failed" Error
-
-**Symptoms:**
+# Use verbose mode
+waitup hostname:8080 --verbose
 ```
-Error: HTTP request failed: status code 404
+
+### DNS Resolution Failed
+
+```
+Error: Name resolution failed
 ```
 
 **Solutions:**
+```bash
+# Test DNS
+nslookup hostname
+dig hostname
 
-1. **Check expected status code**
-   ```bash
-   # Default expects 200, adjust as needed
-   waitup https://api.example.com/health --expect-status 204
-   ```
+# Use IP address
+waitup 192.168.1.100:8080
 
-2. **Verify URL path**
-   ```bash
-   # Test with curl first
-   curl -I https://api.example.com/health
+# Check /etc/hosts
+cat /etc/hosts | grep hostname
 
-   # Then use waitup
-   waitup https://api.example.com/health
-   ```
-
-3. **Add required headers**
-   ```bash
-   waitup https://api.example.com/private \
-     --header "Authorization:Bearer token123" \
-     --header "X-API-Key:secret"
-   ```
-
-#### "SSL/TLS Certificate Error"
-
-**Symptoms:**
+# For local services
+waitup localhost:8080
 ```
-Error: HTTP request failed: certificate verify failed
+
+## HTTP/HTTPS Issues
+
+### Wrong Status Code
+
+```
+Error: HTTP status 404 (expected 200)
 ```
 
 **Solutions:**
+```bash
+# Test with curl
+curl -I https://api.example.com/health
 
-1. **For development/testing** (⚠️ Not recommended for production)
-   ```bash
-   # Use HTTP instead of HTTPS
-   waitup http://api.example.com/health
-   ```
+# Adjust expected status
+waitup https://api.example.com/health --expect-status 204
 
-2. **Check certificate validity**
-   ```bash
-   curl -I https://api.example.com/health
-   openssl s_client -connect api.example.com:443
-   ```
-
-3. **Use proper CA certificates**
-   ```bash
-   # Update ca-certificates package
-   sudo apt update && sudo apt install ca-certificates
-   ```
-
-### Timeout Issues
-
-#### "Operation timed out" Error
-
-**Symptoms:**
+# Add required headers
+waitup https://api.example.com/health \
+  --header "Authorization:Bearer token"
 ```
-Error: Timeout after 30s waiting for targets to become available
+
+### SSL Certificate Error
+
+```
+Error: certificate verify failed
 ```
 
 **Solutions:**
+```bash
+# Check certificate
+openssl s_client -connect api.example.com:443
 
-1. **Increase overall timeout**
-   ```bash
-   waitup slow-service:8080 --timeout 5m
-   ```
+# Update CA certificates
+sudo apt install ca-certificates
 
-2. **Adjust retry intervals**
-   ```bash
-   waitup slow-service:8080 \
-     --interval 5s \
-     --max-interval 30s
-   ```
-
-3. **Limit retry attempts**
-   ```bash
-   waitup unreliable-service:8080 --retry-limit 10
-   ```
-
-4. **Use environment variables for defaults**
-   ```bash
-   export WAITUP_TIMEOUT=120s
-   export WAITUP_INTERVAL=5s
-   waitup slow-service:8080
-   ```
-
-### Multiple Target Issues
-
-#### Some targets fail in "wait for all" mode
-
-**Symptoms:**
+# For development only (not production)
+waitup http://api.example.com/health  # Use HTTP instead
 ```
-Error: Not all targets became available within timeout
+
+## Timeout Issues
+
+### Operation Timed Out
+
+```
+Error: Timeout after 30s
 ```
 
 **Solutions:**
+```bash
+# Increase overall timeout
+waitup service:8080 --timeout 5m
 
-1. **Check which target is failing**
-   ```bash
-   # Use JSON output to see individual results
-   waitup db:5432 redis:6379 api:8080 --json
-   ```
+# Adjust intervals
+waitup service:8080 --interval 5s --max-interval 30s
 
-2. **Test targets individually**
-   ```bash
-   waitup db:5432 --timeout 30s
-   waitup redis:6379 --timeout 30s
-   waitup api:8080 --timeout 30s
-   ```
+# Limit retries
+waitup service:8080 --retry-limit 10
+```
 
-3. **Use "wait for any" strategy**
-   ```bash
-   # Succeed when any target is ready
-   waitup primary-db:5432 backup-db:5432 --any
-   ```
+## Docker Issues
 
-4. **Stagger target checking**
-   ```bash
-   # Check dependencies in order
-   waitup db:5432 --timeout 60s && \
-   waitup redis:6379 --timeout 30s && \
-   waitup api:8080 --timeout 30s
-   ```
-
-## Docker-Specific Issues
-
-### Container Networking
-
-**Problem:** waitup works on host but fails in Docker container
+### Container Cannot Reach Service
 
 **Solutions:**
+```bash
+# Ensure same network
+docker network ls
+docker inspect <container-name> | grep NetworkMode
 
-1. **Use correct hostname in Docker**
-   ```yaml
-   # docker-compose.yml
-   services:
-     app:
-       command: ["waitup", "postgres:5432", "--", "npm", "start"]
-       depends_on:
-         - postgres
-     postgres:
-       image: postgres:15
-   ```
+# Use service name (not localhost)
+waitup postgres:5432  # Correct
+waitup localhost:5432 # Wrong (unless host network)
 
-2. **Check Docker network**
-   ```bash
-   # List Docker networks
-   docker network ls
+# Check Docker DNS
+docker exec <container> nslookup postgres
+```
 
-   # Inspect specific network
-   docker network inspect myapp_default
-   ```
-
-3. **Use Docker internal IPs**
-   ```bash
-   # Find container IP
-   docker inspect postgres | grep IPAddress
-   ```
-
-### Permission Issues in Containers
-
-**Problem:** Permission denied errors in Docker
+### Init Container Fails
 
 **Solutions:**
+```bash
+# Check logs
+kubectl logs <pod-name> -c wait-for-deps
 
-1. **Run as non-root user**
-   ```dockerfile
-   FROM rust:slim
-   RUN adduser --disabled-password --gecos '' waituser
-   USER waituser
-   COPY --chown=waituser:waituser waitup /usr/local/bin/
-   ```
+# Increase timeout
+kubectl edit deployment <name>
+# Change --timeout value in init container args
 
-2. **Use official Docker image**
-   ```bash
-   docker run --rm ghcr.io/grok-rs/waitup:alpine hostname:port
-   ```
+# Verify service exists
+kubectl get svc
+kubectl get endpoints
+```
 
-## Kubernetes-Specific Issues
+## Kubernetes Issues
 
-### Init Container Problems
-
-**Problem:** Init container keeps restarting
-
-**Solution:**
-
-1. **Check init container logs**
-   ```bash
-   kubectl logs pod-name -c init-container-name
-   ```
-
-2. **Use appropriate timeout**
-   ```yaml
-   initContainers:
-   - name: waitup-deps
-     image: waitup:alpine
-     command: ["waitup"]
-     args: ["postgres:5432", "--timeout", "300s"]
-   ```
-
-3. **Verify service names**
-   ```bash
-   # List services in namespace
-   kubectl get services
-   ```
-
-### DNS Resolution in Kubernetes
-
-**Problem:** Service names not resolving
+### Init Container Timeout
 
 **Solutions:**
+```yaml
+initContainers:
+- name: wait-deps
+  image: ghcr.io/grok-rs/waitup:alpine
+  command: ["waitup"]
+  args:
+    - "postgres:5432"
+    - "--timeout"
+    - "300s"  # Increase this
+    - "--verbose"  # Add for debugging
+```
 
-1. **Use fully qualified service names**
-   ```bash
-   waitup postgres.default.svc.cluster.local:5432
-   ```
-
-2. **Check service discovery**
-   ```bash
-   kubectl exec -it pod-name -- nslookup postgres
-   ```
-
-## CI/CD Pipeline Issues
-
-### Pipeline Timeouts
-
-**Problem:** CI/CD pipelines failing due to timeouts
+### Service Not Found
 
 **Solutions:**
+```bash
+# Check service exists
+kubectl get svc
 
-1. **Set appropriate timeouts for CI**
-   ```bash
-   # GitHub Actions
-   waitup db:5432 --timeout 120s -- npm test
+# Verify service endpoints
+kubectl get endpoints postgres
 
-   # GitLab CI
-   waitup db:5432 --timeout 2m -- ./run-tests.sh
-   ```
+# Test DNS from pod
+kubectl run debug --image=alpine --rm -it -- sh
+nslookup postgres
 
-2. **Use background services**
-   ```yaml
-   # .github/workflows/test.yml
-   services:
-     postgres:
-       image: postgres:15
-       options: >-
-         --health-cmd pg_isready
-         --health-interval 10s
-         --health-timeout 5s
-         --health-retries 5
-   ```
+# Use FQDN for cross-namespace
+waitup postgres.database-ns.svc.cluster.local:5432
+```
 
-### Environment Variable Conflicts
+### Network Policy Blocking
 
-**Problem:** CI environment overriding settings
+**Solutions:**
+```bash
+# Check network policies
+kubectl get networkpolicies
 
-**Solution:**
+# Test connectivity from pod
+kubectl exec -it <pod-name> -- waitup postgres:5432 --verbose
 
-1. **Explicit parameters override env vars**
-   ```bash
-   # This works even if WAITUP_TIMEOUT is set
-   waitup db:5432 --timeout 60s
-   ```
-
-2. **Clear environment variables**
-   ```bash
-   unset WAITUP_TIMEOUT WAITUP_INTERVAL
-   waitup db:5432 --timeout 30s
-   ```
+# Temporary: remove network policy for testing
+kubectl delete networkpolicy <policy-name>
+```
 
 ## Performance Issues
 
-### Slow Connection Checking
-
-**Problem:** waitup seems slow
+### Slow Startup
 
 **Solutions:**
-
-1. **Reduce retry interval**
-   ```bash
-   waitup fast-service:8080 --interval 100ms
-   ```
-
-2. **Use parallel checking for multiple targets**
-   ```bash
-   # waitup automatically parallelizes multiple targets
-   waitup db:5432 redis:6379 api:8080
-   ```
-
-3. **Set connection timeout**
-   ```bash
-   waitup slow-service:8080 --connection-timeout 5s
-   ```
-
-### Memory Usage
-
-**Problem:** High memory usage with many targets
-
-**Solution:**
-
-1. **Check targets in batches**
-   ```bash
-   waitup db:5432 cache:6379 && \
-   waitup api:8080 worker:8081
-   ```
-
-2. **Use lightweight Docker image**
-   ```dockerfile
-   FROM ghcr.io/grok-rs/waitup:alpine
-   ```
-
-## Debugging Tips
-
-### Enable Verbose Output
-
 ```bash
-waitup hostname:port --verbose
+# Use Alpine image
+image: ghcr.io/grok-rs/waitup:alpine
+
+# Cache image
+imagePullPolicy: IfNotPresent
+
+# Reduce polling interval
+waitup service:8080 --interval 500ms
 ```
 
-This shows:
-- Connection attempts
-- Retry intervals
-- Progress information
-- Detailed error messages
+### High CPU Usage
 
-### Use JSON Output for Scripting
-
+**Solutions:**
 ```bash
-waitup db:5432 redis:6379 --json | jq '.targets[] | select(.success == false)'
+# Increase interval
+waitup service:8080 --interval 5s
+
+# Limit retries
+waitup service:8080 --retry-limit 20
+
+# Check for network issues
+waitup service:8080 --verbose
 ```
 
-### Test with Minimal Configuration
+## Configuration Issues
 
+### Environment Variables Not Working
+
+**Solutions:**
 ```bash
-# Simplest possible test
-waitup localhost:80 --timeout 5s --interval 1s
+# Verify environment variables are set
+env | grep WAITUP
+
+# Check variable names
+export WAITUP_TIMEOUT=60s  # Correct
+export TIMEOUT=60s         # Wrong
+
+# Command-line overrides environment
+waitup service:8080 --timeout 30s  # Overrides WAITUP_TIMEOUT
 ```
 
-### Check Exit Codes
+### Invalid Target Format
 
+**Solutions:**
 ```bash
+# Correct formats
 waitup hostname:port
-echo "Exit code: $?"
+waitup http://hostname:port
+waitup https://hostname/path
+
+# Common mistakes
+waitup hostname          # Missing port
+waitup :8080             # Missing hostname
+waitup http:hostname     # Wrong separator
 ```
 
-Exit codes:
-- `0`: Success
-- `1`: Timeout
-- `2`: Invalid arguments
-- `3`: Command execution failed
+## Debugging Techniques
 
-### Network Debugging Commands
+### Enable Verbose Logging
 
 ```bash
-# Check if port is open
-nc -zv hostname port
+# waitup verbose mode
+waitup service:8080 --verbose
 
-# Test HTTP endpoint
-curl -I http://hostname:port/path
-
-# Check DNS resolution
-dig hostname
-nslookup hostname
-
-# Check routing
-traceroute hostname
-
-# Check local listening ports
-ss -tulpn
-netstat -tulpn
+# Rust logging (for development)
+RUST_LOG=waitup=debug waitup service:8080
+RUST_LOG=waitup=trace waitup service:8080
 ```
+
+### Network Debugging
+
+```bash
+# TCP dump
+sudo tcpdump -i any -n port 8080
+
+# strace system calls
+strace waitup service:8080
+
+# Monitor connections
+watch -n 1 'ss -tan | grep 8080'
+```
+
+### Docker Debugging
+
+```bash
+# Check container networking
+docker exec <container> waitup service:8080 --verbose
+
+# Inspect network
+docker network inspect <network-name>
+
+# View container logs
+docker logs <container-name>
+```
+
+### Kubernetes Debugging
+
+```bash
+# Check pod status
+kubectl describe pod <pod-name>
+
+# View events
+kubectl get events --sort-by=.metadata.creationTimestamp
+
+# Check init container logs
+kubectl logs <pod-name> -c wait-for-deps
+
+# Debug connectivity
+kubectl run debug --image=ghcr.io/grok-rs/waitup:alpine --rm -it -- sh
+waitup postgres:5432 --verbose
+```
+
+## Error Messages Reference
+
+| Error Message | Cause | Solution |
+|--------------|-------|----------|
+| Connection refused | Service not running | Start service, check firewall |
+| Connection timeout | Network issue, slow service | Increase timeout, check network |
+| DNS resolution failed | Invalid hostname | Check DNS, use IP address |
+| HTTP status XXX | Wrong status code | Use `--expect-status` |
+| Certificate error | Invalid SSL cert | Update CA certs, check certificate |
+| Operation timed out | Service too slow | Increase `--timeout` |
+| Invalid target | Wrong format | Use `hostname:port` or URL format |
 
 ## Getting Help
 
-If you're still experiencing issues:
+If issues persist:
 
-1. **Check the GitHub issues**: [github.com/grok-rs/waitup/issues](https://github.com/grok-rs/waitup/issues)
-2. **Enable verbose output** and include it in your issue report
-3. **Provide minimal reproduction case**
-4. **Include environment information**:
-   ```bash
-   waitup --version
-   uname -a
-   docker --version  # if using Docker
-   ```
-
-## Common Environment-Specific Solutions
-
-### macOS
-
-```bash
-# Install via Homebrew if available
-brew install waitup
-
-# Or use Docker
-docker run --rm ghcr.io/grok-rs/waitup:alpine hostname:port
-```
-
-### Windows
-
-```bash
-# Use WSL2
-wsl
-waitup hostname:port
-
-# Or use Docker Desktop
-docker run --rm ghcr.io/grok-rs/waitup:alpine hostname:port
-```
-
-### Alpine Linux
-
-```bash
-# Install gcompat if needed
-apk add gcompat
-
-# Or use Alpine-specific build
-docker run --rm ghcr.io/grok-rs/waitup:alpine hostname:port
-```
-
-## Related Documentation
-
-- [🏠 Home](Home) - Project overview
-- [⚙️ CLI Reference](CLI-Reference) - Command-line options
-- [🐳 Docker & Kubernetes](Docker-and-Kubernetes) - Container integration
-- [📚 Architecture](Architecture) - Internal architecture details
+1. Run with `--verbose` and collect output
+2. Check [GitHub Issues](https://github.com/grok-rs/waitup/issues)
+3. Include:
+   - waitup version (`waitup --version`)
+   - Command used
+   - Full error message
+   - Network environment (Docker/K8s/bare metal)

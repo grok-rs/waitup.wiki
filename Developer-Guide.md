@@ -1,126 +1,71 @@
 # Developer Guide
 
-This guide is for developers who want to understand, extend, or contribute to waitup's codebase. It complements the [Contributing Guide](../CONTRIBUTING.md) with deeper technical details.
+Technical guide for contributing to waitup. See [CONTRIBUTING.md](../CONTRIBUTING.md) for contribution guidelines and [Architecture](Architecture) for system design.
 
-## Table of Contents
-
-- [Development Environment](#development-environment)
-- [Code Architecture Deep Dive](#code-architecture-deep-dive)
-- [Testing Strategy](#testing-strategy)
-- [Extension Points](#extension-points)
-- [Performance Considerations](#performance-considerations)
-- [Debugging and Profiling](#debugging-and-profiling)
-- [Release Process](#release-process)
-
-## Development Environment
+## Development Setup
 
 ### Prerequisites
 
 ```bash
-# Required tools
+# Install Rust toolchain
 rustup install stable
-cargo install cargo-watch cargo-expand cargo-audit
-cargo install --locked cargo-deny
 
-# Optional but recommended
-cargo install cargo-nextest  # Faster test runner
-cargo install cargo-llvm-cov # Coverage reporting
+# Development tools
+cargo install cargo-watch cargo-audit cargo-deny
+
+# Optional: faster testing and coverage
+cargo install cargo-nextest cargo-llvm-cov
 ```
 
-### IDE Setup
+### IDE Configuration
 
-#### VS Code
+**VS Code:**
 ```json
-// .vscode/settings.json
 {
-    "rust-analyzer.cargo.features": "all",
     "rust-analyzer.check.command": "clippy",
-    "rust-analyzer.check.extraArgs": ["--all-targets"],
-    "rust-analyzer.rustfmt.extraArgs": ["+nightly"]
+    "rust-analyzer.check.extraArgs": ["--all-targets"]
 }
 ```
 
-#### IntelliJ IDEA / CLion
-- Install Rust plugin
-- Enable "Use clippy instead of cargo check"
-- Configure formatter to use nightly rustfmt
+**IntelliJ/CLion**: Install Rust plugin, enable "Use clippy instead of cargo check".
 
 ### Development Workflow
 
 ```bash
-# 1. Set up development environment
-make setup-dev  # or run setup script
-
-# 2. Watch mode for development
+# Watch mode during development
 cargo watch -x 'check --all-targets' -x 'test --lib'
 
-# 3. Run all checks before committing
-make pre-commit  # Runs fmt, clippy, test, doc
+# Run all checks
+cargo fmt --all
+cargo clippy --all-targets
+cargo test
+cargo doc --no-deps
 
-# 4. Run integration tests
-cargo test --test integration_tests
-
-# 5. Test against real services
+# Integration tests with Docker
 docker-compose -f docker-compose.test.yml up -d
 cargo test --test integration_tests
+docker-compose -f docker-compose.test.yml down
 ```
 
-## Code Architecture Deep Dive
+## Key Design Patterns
 
-### Module Organization
-
-```
-src/
-├── lib.rs           # Public API surface and re-exports
-├── main.rs          # CLI entry point (minimal)
-├── cli.rs           # Command-line argument parsing and handling
-├── types.rs         # Core type definitions (Target, WaitConfig, etc.)
-├── target.rs        # Target builders and validation
-├── config.rs        # Configuration builders
-├── connection.rs    # Core connection logic and strategies
-├── async_traits.rs  # Async strategy traits and implementations
-├── error.rs         # Error types and error handling
-├── security.rs      # Security validation and rate limiting
-├── iterators.rs     # Result processing and iterator extensions
-├── macros.rs        # Convenience macros for target creation
-├── presets.rs       # Common configuration presets
-└── zero_cost.rs     # Zero-cost abstractions and compile-time optimizations
-```
-
-### Key Design Patterns
-
-#### 1. NewType Pattern for Type Safety
+### NewType for Type Safety
 
 ```rust
-// types.rs
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Port(NonZeroU16);
 
 impl Port {
     pub fn new(port: u16) -> Option<Self> {
         NonZeroU16::new(port).map(Self)
     }
-
-    // Specialized constructors with validation
-    pub fn well_known(port: u16) -> Option<Self> {
-        if (1..=1023).contains(&port) {
-            Self::new(port)
-        } else {
-            None
-        }
-    }
 }
 ```
 
-**Benefits:**
-- Compile-time prevention of invalid ports (0)
-- Self-documenting code
-- Zero runtime overhead
+Prevents invalid values (like port 0) at compile time. Zero runtime overhead.
 
-#### 2. Builder Pattern with Validation
+### Builder Pattern
 
 ```rust
-// target.rs
 pub struct TcpTargetBuilder {
     host: Option<Hostname>,
     port: Option<Port>,
@@ -135,303 +80,129 @@ impl TcpTargetBuilder {
     pub fn build(self) -> Result<Target, TargetError> {
         let host = self.host.ok_or(TargetError::MissingHost)?;
         let port = self.port.ok_or(TargetError::MissingPort)?;
-
         Ok(Target::Tcp { host, port })
     }
 }
 ```
 
-**Benefits:**
-- Fluent API
-- Deferred validation
-- Compile-time correctness where possible
+Fluent API with deferred validation.
 
-#### 3. Strategy Pattern for Extensibility
+### Strategy Pattern
 
 ```rust
-// async_traits.rs
 #[async_trait]
 pub trait AsyncConnectionStrategy: Send + Sync {
-    async fn wait_for_targets(
-        &self,
-        targets: &[Target],
-        config: &WaitConfig,
-    ) -> WaitResult;
+    async fn wait_for_targets(&self, targets: &[Target], config: &WaitConfig) -> WaitResult;
 }
 
 pub struct WaitForAllStrategy;
-
-#[async_trait]
-impl AsyncConnectionStrategy for WaitForAllStrategy {
-    async fn wait_for_targets(
-        &self,
-        targets: &[Target],
-        config: &WaitConfig,
-    ) -> WaitResult {
-        // Implementation for "wait for all" logic
-    }
-}
+pub struct WaitForAnyStrategy;
 ```
 
-**Benefits:**
-- Pluggable behavior
-- Easy testing with mock strategies
-- Future extensibility
+Pluggable behavior for extensibility.
 
-### Error Handling Philosophy
+## Testing
 
-waitup uses a hierarchical error system:
+### Unit Tests
 
 ```rust
-// error.rs
-#[derive(thiserror::Error, Debug)]
-pub enum WaitForError {
-    #[error("Invalid target: {0}")]
-    InvalidTarget(#[from] TargetError),
-
-    #[error("Connection failed: {0}")]
-    ConnectionFailed(#[from] ConnectionError),
-
-    #[error("Timeout after {0:?}")]
-    Timeout(Duration),
-
-    #[error("Operation was cancelled")]
-    Cancelled,
-}
-```
-
-**Principles:**
-- **Preserve context**: Use `#[from]` and `#[source]` appropriately
-- **User-friendly messages**: Error messages should be actionable
-- **Structured data**: Errors carry structured information for programmatic handling
-- **No information loss**: Chain errors to preserve the full context
-
-### Memory Management Strategy
-
-```rust
-// zero_cost.rs - Examples of zero-cost abstractions
-
-// Small String Optimization
-pub struct SmallString {
-    data: SmallVec<[u8; 23]>, // Fits in 24 bytes total
-}
-
-// Compile-time string building
-pub struct StringBuilder<const N: usize> {
-    buffer: [u8; N],
-    len: usize,
-}
-
-// Type-level port validation
-pub struct ValidatedPort<const MIN: u16, const MAX: u16> {
-    port: u16,
-}
-```
-
-**Principles:**
-- **Stack allocation preferred**: Minimize heap allocations
-- **Compile-time computation**: Use const generics and const fn
-- **Small String Optimization**: Store short strings inline
-- **Lazy evaluation**: Defer expensive operations until needed
-
-## Testing Strategy
-
-### Test Organization
-
-```
-tests/
-├── integration_tests.rs    # End-to-end CLI tests
-├── common/
-│   ├── mod.rs             # Shared test utilities
-│   ├── fixtures.rs        # Test data and fixtures
-│   └── servers.rs         # Test server implementations
-└── property_tests/
-    ├── mod.rs
-    ├── port_validation.rs
-    └── hostname_validation.rs
-```
-
-### Unit Testing
-
-```rust
-// src/types.rs
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
 
     #[test]
     fn test_port_validation() {
-        assert!(Port::new(80).is_some());
         assert!(Port::new(0).is_none());
+        assert!(Port::new(80).is_some());
+        assert!(Port::new(65535).is_some());
     }
 
-    // Property-based testing
-    proptest! {
-        #[test]
-        fn test_port_roundtrip(port in 1u16..=65535) {
-            let p = Port::new(port).unwrap();
-            assert_eq!(p.get(), port);
-        }
+    #[tokio::test]
+    async fn test_tcp_connection() {
+        let target = Target::tcp("localhost:8080").unwrap();
+        // Test logic
     }
-}
-```
-
-### Integration Testing
-
-```rust
-// tests/integration_tests.rs
-use assert_cmd::Command;
-use predicates::prelude::*;
-
-#[test]
-fn cli_basic_tcp_success() {
-    let server = start_test_server(8080);
-
-    let mut cmd = Command::cargo_bin("waitup").unwrap();
-    cmd.arg("localhost:8080")
-       .arg("--timeout=5s")
-       .assert()
-       .success();
-
-    server.shutdown();
 }
 ```
 
 ### Property-Based Testing
 
 ```rust
-// Property tests for robust validation
+use proptest::prelude::*;
+
 proptest! {
     #[test]
-    fn hostname_validation_properties(
-        hostname in "[a-zA-Z0-9][a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9]"
-    ) {
-        let result = Hostname::new(&hostname);
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap().as_str(), hostname);
-    }
-
-    #[test]
-    fn invalid_hostname_rejection(
-        hostname in "[a-zA-Z]{254,300}" // Too long
-    ) {
-        let result = Hostname::new(&hostname);
-        assert!(result.is_err());
+    fn test_port_roundtrip(port in 1u16..=65535) {
+        let p = Port::new(port).unwrap();
+        assert_eq!(p.value(), port);
     }
 }
 ```
 
-### Async Testing
+### Integration Tests
 
 ```rust
+// tests/integration_tests.rs
 #[tokio::test]
-async fn test_connection_timeout() {
-    let target = Target::tcp("127.0.0.1", 9999).unwrap(); // Unopened port
-    let config = WaitConfig::builder()
-        .timeout(Duration::from_millis(100))
-        .build();
+async fn test_wait_for_postgres() {
+    let result = waitup::wait_for(
+        &[Target::tcp("localhost:5432").unwrap()],
+        WaitConfig::default().timeout(Duration::from_secs(30))
+    ).await;
 
-    let result = wait_for_connection(&[target], &config).await;
-    assert!(matches!(result.unwrap_err(), WaitForError::Timeout(_)));
+    assert!(result.is_ok());
 }
 ```
 
-### Test Utilities
+### Test Organization
 
-```rust
-// tests/common/servers.rs
-pub struct TestServer {
-    handle: tokio::task::JoinHandle<()>,
-    shutdown: tokio::sync::oneshot::Sender<()>,
-}
-
-impl TestServer {
-    pub async fn start_tcp(port: u16) -> Self {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-
-        let handle = tokio::spawn(async move {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
-
-            tokio::select! {
-                _ = rx => {}, // Shutdown signal
-                result = listener.accept() => {
-                    // Handle connections
-                }
-            }
-        });
-
-        Self { handle, shutdown: tx }
-    }
-
-    pub fn shutdown(self) {
-        let _ = self.shutdown.send(());
-        self.handle.abort();
-    }
-}
+```
+tests/
+├── integration_tests.rs      # End-to-end tests
+├── docker_tests.rs            # Docker-specific tests
+├── kubernetes_tests.rs        # Kubernetes integration
+└── common/
+    └── mod.rs                 # Shared test utilities
 ```
 
 ## Extension Points
 
-### Custom Target Types
-
-To add support for new protocols:
+### Custom Target Checker
 
 ```rust
-// 1. Extend the Target enum (requires core changes)
-pub enum Target {
-    Tcp { host: Hostname, port: Port },
-    Http { url: Url, expected_status: u16, headers: HeaderMap },
+use waitup::{AsyncTargetChecker, Target, ConnectionError};
 
-    // New target type
-    Database { connection_string: String },
-}
+struct GrpcChecker;
 
-// 2. Implement checking logic
-impl AsyncTargetChecker for DefaultTargetChecker {
+#[async_trait]
+impl AsyncTargetChecker for GrpcChecker {
     async fn check_target(&self, target: &Target) -> Result<(), ConnectionError> {
-        match target {
-            Target::Database { connection_string } => {
-                // Database-specific connection logic
-                check_database_connection(connection_string).await
-            }
-            // ... other target types
-        }
+        // Custom gRPC health check logic
+        Ok(())
     }
 }
 ```
 
-### Custom Retry Strategies
+### Custom Retry Strategy
 
 ```rust
-pub struct ExponentialBackoffWithJitter {
-    base_interval: Duration,
-    max_interval: Duration,
-    jitter_factor: f64,
+use waitup::{AsyncRetryStrategy, WaitForError};
+
+struct LinearBackoffStrategy {
+    interval: Duration,
 }
 
 #[async_trait]
-impl AsyncRetryStrategy for ExponentialBackoffWithJitter {
-    async fn execute_with_retry<F, T, E>(
-        &self,
-        mut operation: F,
-    ) -> Result<T, WaitForError>
+impl AsyncRetryStrategy for LinearBackoffStrategy {
+    async fn execute_with_retry<F, T>(&self, mut operation: F) -> Result<T, WaitForError>
     where
-        F: FnMut() -> BoxFuture<'static, Result<T, E>> + Send,
-        E: Into<WaitForError> + Send,
+        F: FnMut() -> Result<T, WaitForError> + Send,
     {
-        let mut interval = self.base_interval;
-
         loop {
-            match operation().await {
+            match operation() {
                 Ok(result) => return Ok(result),
                 Err(e) => {
-                    let jitter = fastrand::f64() * self.jitter_factor;
-                    let sleep_duration = interval.mul_f64(1.0 + jitter);
-
-                    tokio::time::sleep(sleep_duration).await;
-
-                    interval = std::cmp::min(interval * 2, self.max_interval);
+                    tokio::time::sleep(self.interval).await;
                 }
             }
         }
@@ -439,312 +210,186 @@ impl AsyncRetryStrategy for ExponentialBackoffWithJitter {
 }
 ```
 
-### Custom Progress Indicators
+## Performance Tips
 
-```rust
-pub struct CustomProgressIndicator {
-    pb: ProgressBar,
-}
-
-impl ProgressIndicator for CustomProgressIndicator {
-    fn on_attempt(&self, target: &Target, attempt: usize) {
-        self.pb.set_message(format!("Checking {} (attempt {})", target.display(), attempt));
-        self.pb.inc(1);
-    }
-
-    fn on_success(&self, target: &Target, elapsed: Duration) {
-        self.pb.finish_with_message(format!("✓ {} ready in {:?}", target.display(), elapsed));
-    }
-
-    fn on_failure(&self, target: &Target, error: &ConnectionError) {
-        self.pb.finish_with_message(format!("✗ {} failed: {}", target.display(), error));
-    }
-}
-```
-
-### Plugin System (Future)
-
-```rust
-// Future plugin architecture
-pub trait Plugin: Send + Sync {
-    fn name(&self) -> &str;
-    fn version(&self) -> &str;
-
-    fn target_checkers(&self) -> Vec<Box<dyn AsyncTargetChecker>>;
-    fn retry_strategies(&self) -> Vec<Box<dyn AsyncRetryStrategy>>;
-}
-
-pub struct PluginManager {
-    plugins: Vec<Box<dyn Plugin>>,
-}
-
-impl PluginManager {
-    pub fn load_plugin(&mut self, plugin: Box<dyn Plugin>) {
-        self.plugins.push(plugin);
-    }
-
-    pub fn get_target_checker(&self, name: &str) -> Option<&dyn AsyncTargetChecker> {
-        // Find and return appropriate checker
-    }
-}
-```
-
-## Performance Considerations
-
-### Async Performance
-
-```rust
-// Connection pooling for HTTP targets
-pub struct HttpChecker {
-    client: reqwest::Client,
-}
-
-impl HttpChecker {
-    pub fn new() -> Self {
-        let client = reqwest::Client::builder()
-            .pool_max_idle_per_host(10)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("Failed to create HTTP client");
-
-        Self { client }
-    }
-}
-```
-
-### Memory Optimization
-
-```rust
-// Use SmallVec for targets (most use cases have few targets)
-pub struct TargetList {
-    targets: SmallVec<[Target; 4]>, // Inline up to 4 targets
-}
-
-// Intern common hostnames
-pub struct HostnameInterner {
-    cache: HashMap<String, Arc<str>>,
-}
-
-impl HostnameInterner {
-    pub fn intern(&mut self, hostname: &str) -> Arc<str> {
-        self.cache.entry(hostname.to_string())
-            .or_insert_with(|| Arc::from(hostname))
-            .clone()
-    }
-}
-```
-
-### Compile-Time Optimization
-
-```rust
-// Cargo.toml optimizations
-[profile.release]
-lto = true              # Link-time optimization
-strip = true           # Strip debug symbols
-opt-level = "z"        # Optimize for size
-codegen-units = 1      # Better optimization
-panic = "abort"        # Smaller binary size
-
-# Feature flags for optional dependencies
-[features]
-default = ["http-client", "progress-bars"]
-http-client = ["reqwest", "url"]
-progress-bars = ["indicatif"]
-json-output = ["serde_json"]
-```
-
-## Debugging and Profiling
-
-### Debug Builds
+### Profiling
 
 ```bash
-# Debug with full logging
-RUST_LOG=debug cargo run -- localhost:8080 --verbose
-
-# Memory debugging with valgrind
-cargo build
-valgrind --tool=memcheck ./target/debug/waitup localhost:8080
-
-# Performance profiling
+# CPU profiling
 cargo build --release
-perf record ./target/release/waitup localhost:8080
+perf record --call-graph=dwarf ./target/release/waitup db:5432
 perf report
-```
 
-### Async Debugging
-
-```rust
-// Add tracing for async debugging
-use tracing::{info, debug, warn, error, instrument};
-
-#[instrument]
-async fn check_tcp_connection(host: &str, port: u16) -> Result<(), ConnectionError> {
-    debug!("Attempting TCP connection to {}:{}", host, port);
-
-    let addr = format!("{}:{}", host, port);
-    let stream = tokio::time::timeout(
-        Duration::from_secs(10),
-        TcpStream::connect(&addr),
-    ).await;
-
-    match stream {
-        Ok(Ok(_)) => {
-            info!("TCP connection successful");
-            Ok(())
-        }
-        Ok(Err(e)) => {
-            warn!("TCP connection failed: {}", e);
-            Err(ConnectionError::TcpError(e))
-        }
-        Err(_) => {
-            error!("TCP connection timed out");
-            Err(ConnectionError::Timeout)
-        }
-    }
-}
+# Memory profiling
+valgrind --tool=massif ./target/release/waitup db:5432
+ms_print massif.out.*
 ```
 
 ### Benchmarking
 
 ```rust
 // benches/connection_bench.rs
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 
-fn bench_tcp_connection(c: &mut Criterion) {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-
-    c.bench_function("tcp_connection", |b| {
-        b.to_async(&rt).iter(|| async {
-            let target = Target::tcp("127.0.0.1", 80).unwrap();
-            let config = WaitConfig::default();
-
-            black_box(check_target(&target, &config).await)
-        })
+fn benchmark_tcp_connection(c: &mut Criterion) {
+    c.bench_function("tcp connection", |b| {
+        b.to_async(tokio::runtime::Runtime::new().unwrap())
+            .iter(|| async {
+                // Benchmark code
+            });
     });
 }
 
-criterion_group!(benches, bench_tcp_connection);
+criterion_group!(benches, benchmark_tcp_connection);
 criterion_main!(benches);
 ```
 
-## Release Process
+Run with:
+```bash
+cargo bench
+```
 
-### Version Management
+### Optimization Flags
+
+```toml
+# Cargo.toml
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+```
+
+## Debugging
+
+### Logging
 
 ```bash
-# 1. Update version in Cargo.toml
-cargo update
+# Enable debug logging
+RUST_LOG=waitup=debug cargo run -- db:5432
 
-# 2. Update CHANGELOG.md
-# Follow Keep a Changelog format
+# Trace level for detailed output
+RUST_LOG=waitup=trace cargo run -- db:5432 --verbose
+```
 
-# 3. Run full test suite
+### GDB/LLDB
+
+```bash
+# Debug build
+cargo build
+rust-gdb ./target/debug/waitup
+
+# Set breakpoints
+(gdb) break waitup::connection::check_target
+(gdb) run db:5432
+```
+
+### Tokio Console
+
+```bash
+# Add to Cargo.toml (dev only)
+[dependencies]
+console-subscriber = "0.1"
+
+# Run with tokio console
+cargo run --features tokio-console -- db:5432
+tokio-console
+```
+
+## Common Development Tasks
+
+### Adding a New Target Type
+
+1. Define target variant in `types.rs`:
+```rust
+pub enum Target {
+    Tcp { host: Hostname, port: Port },
+    Http { url: Url, expected_status: u16, headers: HeaderMap },
+    Grpc { host: Hostname, port: Port, service: String }, // New
+}
+```
+
+2. Implement checker in `connection.rs`:
+```rust
+async fn check_grpc_target(host: &Hostname, port: &Port, service: &str) -> Result<(), ConnectionError> {
+    // Implementation
+}
+```
+
+3. Update parser in `target.rs`:
+```rust
+pub fn parse_target(s: &str) -> Result<Target, TargetError> {
+    // Add grpc:// parsing
+}
+```
+
+4. Add tests in `tests/grpc_tests.rs`
+
+### Adding Configuration Options
+
+1. Add field to `WaitConfig` in `types.rs`
+2. Update builder in `config.rs`
+3. Parse CLI arg in `cli.rs`
+4. Update documentation
+5. Add migration notes if breaking
+
+### Release Checklist
+
+```bash
+# 1. Update version
+# Edit Cargo.toml, update CHANGELOG.md
+
+# 2. Run full test suite
 cargo test --all-features
-cargo clippy -- -D warnings
-cargo fmt --all -- --check
+cargo clippy --all-targets
+cargo audit
 
-# 4. Test release build
-cargo build --release
-./target/release/waitup --version
+# 3. Build for all targets
+cargo build --release --target x86_64-unknown-linux-musl
+cargo build --release --target x86_64-apple-darwin
+cargo build --release --target x86_64-pc-windows-gnu
 
-# 5. Create release commit and tag
-git commit -am "chore: bump version to v1.x.y"
-git tag v1.x.y
+# 4. Tag and push
+git tag -a v1.2.3 -m "Release v1.2.3"
+git push origin v1.2.3
 
-# 6. Push with tags
-git push origin main --tags
+# 5. Publish to crates.io
+cargo publish
 ```
 
-### Cross-Compilation
+## Troubleshooting Development Issues
 
+**Linker errors on Linux:**
 ```bash
-# Install cross
-cargo install cross
-
-# Build for multiple targets
-cross build --target x86_64-unknown-linux-gnu --release
-cross build --target x86_64-apple-darwin --release
-cross build --target x86_64-pc-windows-gnu --release
-cross build --target aarch64-unknown-linux-gnu --release
-
-# Test cross-compiled binaries
-docker run --rm -v $(pwd):/app alpine /app/target/x86_64-unknown-linux-gnu/release/waitup --help
+sudo apt-get install musl-tools
+rustup target add x86_64-unknown-linux-musl
 ```
 
-### Docker Images
+**Slow compile times:**
+```bash
+# Use mold linker
+cargo install -f cargo-binutils
+rustup component add llvm-tools-preview
 
-```dockerfile
-# Multi-stage build for minimal image
-FROM rust:slim as builder
-WORKDIR /app
-COPY . .
-RUN cargo build --release
-
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /app/target/release/waitup /usr/local/bin/waitup
-USER 1000:1000
-ENTRYPOINT ["waitup"]
+# Add to .cargo/config.toml
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=/usr/bin/mold"]
 ```
 
-### Automated Testing
+**Test failures with Docker:**
+```bash
+# Check Docker daemon
+docker ps
 
-```yaml
-# .github/workflows/ci.yml
-name: CI
-on: [push, pull_request]
-
-jobs:
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        rust: [stable, beta]
-
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: ${{ matrix.rust }}
-
-      - name: Run tests
-        run: cargo test --all-features
-
-      - name: Run clippy
-        run: cargo clippy -- -D warnings
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+# Restart test containers
+docker-compose -f docker-compose.test.yml down -v
+docker-compose -f docker-compose.test.yml up -d
 ```
 
-## Contributing Guidelines
+## Resources
 
-### Code Review Checklist
-
-- [ ] **Functionality**: Does the code solve the intended problem?
-- [ ] **Performance**: Are there any performance regressions?
-- [ ] **Security**: Are inputs validated? Any security implications?
-- [ ] **Error Handling**: Are errors handled appropriately?
-- [ ] **Testing**: Are there sufficient tests?
-- [ ] **Documentation**: Is new functionality documented?
-- [ ] **API Compatibility**: Any breaking changes properly marked?
-
-### Commit Message Format
-
-```
-type(scope): brief description
-
-Longer explanation if needed.
-
-- List any breaking changes
-- Reference issues: Fixes #123
-
-Co-authored-by: Name <email>
-```
-
-Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`
-
-This guide should give you a comprehensive understanding of waitup's internals and how to work with the codebase effectively. For specific questions, check the inline documentation or reach out to the maintainers.
+- [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
+- [Tokio Tutorial](https://tokio.rs/tokio/tutorial)
+- [Async Rust Book](https://rust-lang.github.io/async-book/)
+- [Architecture Documentation](Architecture)

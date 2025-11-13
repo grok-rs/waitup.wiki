@@ -1,187 +1,166 @@
 # CLI Reference
 
-Complete command-line interface documentation for waitup.
+Advanced command-line interface reference. For basic usage, see the [main README](https://github.com/grok-rs/waitup#readme).
 
-## Basic Syntax
+## Syntax
 
 ```bash
 waitup [OPTIONS] <TARGET>... [-- <COMMAND>...]
 ```
 
-## Arguments
+## Options Reference
 
-### Targets
+### Timing Options
 
-Specify one or more targets to check. Targets can be:
-
-- **TCP**: `hostname:port` or `ip:port`
-- **HTTP/HTTPS**: Full URLs with optional status code expectations
-
-**Examples:**
-```bash
-waitup localhost:8080                           # TCP target
-waitup db:5432 redis:6379                      # Multiple TCP targets
-waitup https://api.example.com/health           # HTTP target
-waitup postgres:5432 https://api/ready          # Mixed targets
-```
-
-### Command Execution
-
-Use `--` to separate waitup options from a command to execute after successful connection:
-
-```bash
-waitup db:5432 -- npm start                    # Execute npm start after db is ready
-waitup api:8080 redis:6379 --all -- ./app      # Execute ./app after all services ready
-```
-
-## Options
-
-### Timing and Retry Options
-
-| Option | Short | Description | Default | Example |
-|--------|-------|-------------|---------|-------|
-| `--timeout <DURATION>` | `-t` | Total timeout for all checks | `30s` | `--timeout 2m` |
-| `--interval <DURATION>` | `-i` | Initial retry interval | `1s` | `--interval 2s` |
-| `--max-interval <DURATION>` | | Maximum retry interval for backoff | `30s` | `--max-interval 10s` |
-| `--connection-timeout <DURATION>` | | Per-attempt connection timeout | `10s` | `--connection-timeout 5s` |
-| `--retry-limit <COUNT>` | | Maximum number of retry attempts | unlimited | `--retry-limit 5` |
+| Option | Short | Default | Description |
+|--------|-------|---------|------------|
+| `--timeout <DURATION>` | `-t` | `30s` | Total timeout for all checks |
+| `--interval <DURATION>` | `-i` | `1s` | Initial retry interval |
+| `--max-interval <DURATION>` | | `30s` | Maximum interval for exponential backoff |
+| `--connection-timeout <DURATION>` | | `10s` | Per-attempt connection timeout |
+| `--retry-limit <COUNT>` | | unlimited | Maximum retry attempts |
 
 ### Strategy Options
 
-| Option | Short | Description | Default |
-|--------|-------|-------------|--------|
-| `--all` | | Wait for ALL targets to be ready | `true` |
-| `--any` | | Wait for ANY target to be ready | `false` |
+| Option | Description |
+|--------|------------|
+| `--all` | Wait for ALL targets (default) |
+| `--any` | Wait for ANY target (first available) |
 
 ### HTTP Options
 
-| Option | Description | Example |
-|--------|-------------|--------|
-| `--expect-status <CODE>` | Expected HTTP status code | `--expect-status 204` |
-| `--header <NAME:VALUE>` | Add custom HTTP header | `--header "Authorization:Bearer token"` |
+| Option | Description |
+|--------|------------|
+| `--expect-status <CODE>` | Expected HTTP status code (default: 200) |
+| `--header <NAME:VALUE>` | Custom HTTP header (repeatable) |
 
 ### Output Options
 
 | Option | Short | Description |
 |--------|-------|------------|
-| `--verbose` | `-v` | Show detailed progress information |
-| `--quiet` | `-q` | Suppress all output except errors |
-| `--json` | | Output results in JSON format |
-
-### Utility Options
-
-| Option | Description |
-|--------|------------|
-| `--generate-completion <SHELL>` | Generate shell completion script |
-| `--help` | Show help information |
-| `--version` | Show version information |
+| `--verbose` | `-v` | Show detailed progress |
+| `--quiet` | `-q` | Suppress output except errors |
+| `--json` | | Output JSON format |
 
 ## Time Format
 
-waitup supports human-readable duration formats:
-
-| Format | Description | Example |
-|--------|-------------|--------|
-| `30s` | 30 seconds | `--timeout 30s` |
-| `2m` | 2 minutes | `--timeout 2m` |
-| `1h30m` | 1 hour 30 minutes | `--timeout 1h30m` |
-| `500ms` | 500 milliseconds | `--interval 500ms` |
-| `1h` | 1 hour | `--timeout 1h` |
+Duration format: `30s`, `2m`, `1h30m`, `500ms`, `1h`
 
 ## Exit Codes
 
-waitup uses standard exit codes for scripting:
-
-| Code | Meaning | Description |
-|------|---------|------------|
-| `0` | Success | All targets are reachable |
-| `1` | Timeout | Failed to connect within timeout |
-| `2` | Invalid Arguments | Configuration or argument error |
+| Code | Meaning | Use Case |
+|------|---------|----------|
+| `0` | Success | All targets reachable |
+| `1` | Timeout | Connection failed within timeout |
+| `2` | Invalid Arguments | Configuration error |
 | `3` | Command Failed | Executed command returned non-zero |
 
-## Environment Variables
+## Advanced Patterns
 
-Set defaults using environment variables:
-
-| Variable | Option Equivalent | Example |
-|----------|-------------------|--------|
-| `WAITUP_TIMEOUT` | `--timeout` | `export WAITUP_TIMEOUT=60s` |
-| `WAITUP_INTERVAL` | `--interval` | `export WAITUP_INTERVAL=2s` |
-
-## Usage Examples
-
-### Basic TCP Connection
+### Custom Exponential Backoff
 
 ```bash
-# Wait for a service to be ready
-waitup localhost:8080
+# Start at 500ms, max 10s intervals
+waitup slow-service:8080 \
+  --interval 500ms \
+  --max-interval 10s \
+  --timeout 5m
 
-# With custom timeout and interval
-waitup db:5432 --timeout 2m --interval 5s
-
-# Multiple targets (wait for all by default)
-waitup db:5432 redis:6379 api:8080
+# Fixed interval (no backoff)
+waitup api:8080 --interval 2s --max-interval 2s
 ```
 
-### HTTP Health Checks
+### Limited Retry Attempts
 
 ```bash
-# Basic HTTP health check
-waitup https://api.example.com/health
+# Try exactly 5 times
+waitup flaky-service:8080 --retry-limit 5 --interval 1s
 
-# Custom status code expectation
-waitup http://localhost:8080/ready --expect-status 204
+# Fast fail for health checks
+waitup api:8080 --retry-limit 1 --connection-timeout 3s
+```
 
-# With authentication headers
-waitup https://api.example.com/private \
-  --header "Authorization:Bearer token123" \
-  --header "X-API-Key:secret"
+### HTTP Status Codes
 
-# Multiple headers
+```bash
+# Accept 204 No Content
+waitup http://api/health --expect-status 204
+
+# Accept any 2xx status
+waitup http://api/health --expect-status 2xx
+
+# Accept 200 or 204
+waitup http://api/health --expect-status 200,204
+```
+
+### Multiple HTTP Headers
+
+```bash
 waitup https://api.example.com/health \
-  --header "Accept:application/json" \
-  --header "User-Agent:waitup/1.0"
+  --header "Authorization:Bearer token" \
+  --header "X-API-Key:secret" \
+  --header "Accept:application/json"
 ```
 
-### Strategy Options
+### IPv6 Support
 
 ```bash
-# Wait for ALL services (default behavior)
-waitup db:5432 redis:6379 api:8080 --all
+# IPv6 loopback
+waitup [::1]:8080
 
-# Wait for ANY service to be ready (failover scenario)
-waitup primary-db:5432 backup-db:5432 --any
+# IPv6 address with port
+waitup [2001:db8::1]:5432
 
-# Mixed with HTTP endpoints
-waitup postgres:5432 https://api/health --all --timeout 5m
+# Mixed IPv4 and IPv6
+waitup localhost:8080 [::1]:9000 --all
 ```
 
-### Command Execution
+### Failover Scenarios
 
 ```bash
-# Execute command after successful connection
-waitup db:5432 -- npm start
+# Connect to first available database
+waitup primary.db:5432 secondary.db:5432 backup.db:5432 --any
 
-# Multiple services before command
-waitup db:5432 redis:6379 --all -- ./start-app.sh
-
-# Complex command with arguments
-waitup api:8080 -- bash -c "echo 'Service ready' && npm test"
+# Any of multiple API endpoints
+waitup https://api1.example.com/health \
+       https://api2.example.com/health \
+       https://api3.example.com/health \
+  --any --timeout 30s
 ```
 
-### Output Formats
+### Complex Command Execution
 
 ```bash
-# Verbose mode with progress information
-waitup db:5432 --verbose
+# Execute script with arguments
+waitup db:5432 -- ./migrate.sh --env production
 
-# Quiet mode (no output except errors)
-waitup db:5432 --quiet
+# Shell command with pipes
+waitup redis:6379 -- bash -c "echo 'Ready' | tee /tmp/status"
 
-# JSON output for CI/CD integration
-waitup db:5432 redis:6379 --json
+# Multiple services, complex startup
+waitup db:5432 redis:6379 rabbitmq:5672 --all --timeout 5m -- \
+  bash -c "npm run migrate && npm start"
+```
 
-# Example JSON output:
+### JSON Output Parsing
+
+```bash
+# Parse with jq
+RESULT=$(waitup db:5432 --json --quiet)
+SUCCESS=$(echo "$RESULT" | jq -r '.success')
+ELAPSED=$(echo "$RESULT" | jq -r '.elapsed_ms')
+
+if [ "$SUCCESS" = "true" ]; then
+  echo "Connected in ${ELAPSED}ms"
+fi
+
+# Extract target details
+waitup db:5432 redis:6379 --json | \
+  jq -r '.targets[] | "\(.target): \(.success)"'
+```
+
+Example JSON output:
+```json
 {
   "success": true,
   "elapsed_ms": 2341,
@@ -198,137 +177,90 @@ waitup db:5432 redis:6379 --json
 }
 ```
 
-### Advanced Retry Configuration
+### Environment Variables
 
 ```bash
-# Custom exponential backoff
-waitup slow-service:8080 \
-  --interval 1s \
-  --max-interval 30s \
-  --timeout 10m
+# Set defaults
+export WAITUP_TIMEOUT=60s
+export WAITUP_INTERVAL=2s
 
-# Limit retry attempts
-waitup flaky-service:8080 --retry-limit 5
-
-# Per-connection timeout
-waitup slow-service:8080 --connection-timeout 30s
+# Use with overrides
+waitup db:5432                    # Uses 60s timeout
+waitup db:5432 --timeout 30s      # Override to 30s
 ```
 
-### DNS Resolution
+### Docker Compose Integration
 
-```bash
-# Works with hostnames (DNS resolution)
-waitup postgres-db:5432
-waitup api.example.com:443
-
-# IPv6 support
-waitup [::1]:8080
-waitup [2001:db8::1]:5432
-```
-
-## Shell Completions
-
-Generate completion scripts for your shell:
-
-```bash
-# Bash
-waitup --generate-completion bash > ~/.local/share/bash-completion/completions/waitup
-
-# Zsh  
-waitup --generate-completion zsh > ~/.local/share/zsh/site-functions/_waitup
-
-# Fish
-waitup --generate-completion fish > ~/.config/fish/completions/waitup.fish
-
-# PowerShell
-waitup --generate-completion powershell > waitup.ps1
-```
-
-## Common Patterns
-
-### Docker Compose Entry Point
-
-```bash
-# As an entrypoint
-entrypoint: ["waitup", "postgres:5432", "--", "npm", "start"]
-
-# In a script
-#!/bin/bash
-waitup postgres:5432 redis:6379 --timeout 120s
-exec "$@"
-```
-
-### CI/CD Pipeline
-
-```bash
-# Wait for test services before running tests
-waitup localhost:5432 localhost:6379 --timeout 30s -- npm test
-
-# With JSON output for parsing
-RESULT=$(waitup api:8080 --json --timeout 10s)
-if echo "$RESULT" | jq -r '.success' | grep -q true; then
-  npm test
-fi
+```yaml
+services:
+  app:
+    image: myapp
+    command: ["waitup", "postgres:5432", "redis:6379", "--", "npm", "start"]
+    environment:
+      - WAITUP_TIMEOUT=120s
 ```
 
 ### Kubernetes Init Container
 
-```bash
-# As an init container command
-command: ["waitup"]
-args: ["postgres:5432", "redis:6379", "--timeout", "300s"]
+```yaml
+initContainers:
+- name: wait-for-services
+  image: ghcr.io/grok-rs/waitup:latest
+  args:
+    - "postgres:5432"
+    - "redis:6379"
+    - "--timeout"
+    - "300s"
+    - "--verbose"
 ```
 
-### Health Check Scripts
+### Health Check Script
 
 ```bash
 #!/bin/bash
 # health-check.sh
-waitup localhost:8080/health --expect-status 200 --timeout 5s
+
+waitup localhost:8080/health \
+  --expect-status 200 \
+  --connection-timeout 5s \
+  --retry-limit 1 \
+  --quiet
+
 exit $?
 ```
 
-## Debugging and Troubleshooting
+### CI/CD Pipeline Usage
 
-### Verbose Output
+```bash
+# Start services and run tests
+docker-compose up -d
+waitup localhost:5432 localhost:6379 --timeout 60s -- npm test
 
-Use `--verbose` to see detailed connection attempts:
+# With proper cleanup
+trap "docker-compose down" EXIT
+docker-compose up -d
+waitup db:5432 redis:6379 --all --json --timeout 30s
+npm test
+```
 
+## Debugging
+
+**Verbose mode:**
 ```bash
 waitup db:5432 --verbose
-# Output:
-# [2024-01-15T10:30:00Z] Attempting connection to db:5432 (attempt 1/∞)
-# [2024-01-15T10:30:01Z] Connection failed: Connection refused
-# [2024-01-15T10:30:02Z] Retrying in 1s...
-# [2024-01-15T10:30:03Z] Attempting connection to db:5432 (attempt 2/∞)
-# [2024-01-15T10:30:03Z] ✓ Successfully connected to db:5432
 ```
 
-### Error Messages
-
-Common error patterns and meanings:
-
+**Test connectivity:**
 ```bash
-# Connection refused - service not started
-waitup app:8080
-# Error: Connection refused (target: app:8080)
+# Quick connection test
+waitup google.com:80 --timeout 5s
 
-# DNS resolution failure
-waitup nonexistent.host:80
-# Error: DNS resolution failed for 'nonexistent.host'
-
-# HTTP status mismatch
-waitup http://api/health --expect-status 200
-# Error: HTTP status 503 (expected 200) for http://api/health
-
-# Timeout
-waitup slow.service:8080 --timeout 5s
-# Error: Timeout after 5s waiting for slow.service:8080
+# Test with immediate failure
+waitup localhost:99999 --retry-limit 1
 ```
 
-## Related Documentation
-
-- [📝 Examples](Examples) - Real-world usage patterns
-- [🔧 Configuration](Configuration) - Environment variables and settings
-- [🐳 Docker Integration](Docker-and-Kubernetes) - Container usage
-- [🔍 Troubleshooting](Troubleshooting) - Common issues and solutions
+**Check DNS resolution:**
+```bash
+# Will show DNS errors if hostname doesn't resolve
+waitup nonexistent.example.com:80 --verbose
+```

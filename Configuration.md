@@ -1,151 +1,94 @@
 # Configuration
 
-Complete guide to waitup configuration options, environment variables, and settings.
+Advanced configuration patterns and environment-specific setups. For basic options, see the [main README](https://github.com/grok-rs/waitup#readme).
 
-## Configuration Methods
+## Configuration Priority
 
-waitup can be configured through:
+1. Command-line flags (highest)
+2. Environment variables
+3. Default values (lowest)
 
-1. **Command-line arguments** (highest priority)
-2. **Environment variables** (medium priority) 
-3. **Default values** (lowest priority)
+```bash
+# Example with WAITUP_TIMEOUT=60s set
+waitup db:5432                  # Uses 60s from environment
+waitup db:5432 --timeout 30s    # Uses 30s from flag
+```
 
 ## Environment Variables
 
-Set default values to avoid repetitive command-line flags:
+| Variable | Default | Description |
+|----------|---------|------------|
+| `WAITUP_TIMEOUT` | `30s` | Total timeout for checks |
+| `WAITUP_INTERVAL` | `1s` | Initial retry interval |
+| `WAITUP_CONNECTION_TIMEOUT` | `10s` | Per-attempt timeout |
 
-### Timing Configuration
+## Multi-Environment Setup
 
-| Variable | Description | Default | Example |
-|----------|-------------|---------|---------|
-| `WAITUP_TIMEOUT` | Total timeout for all checks | `30s` | `export WAITUP_TIMEOUT=120s` |
-| `WAITUP_INTERVAL` | Initial retry interval | `1s` | `export WAITUP_INTERVAL=2s` |
-| `WAITUP_CONNECTION_TIMEOUT` | Per-attempt timeout | `10s` | `export WAITUP_CONNECTION_TIMEOUT=5s` |
-
-### Usage Examples
-
-```bash
-# Set defaults in your shell profile
-echo 'export WAITUP_TIMEOUT=60s' >> ~/.bashrc
-echo 'export WAITUP_INTERVAL=2s' >> ~/.bashrc
-source ~/.bashrc
-
-# Now commands use these defaults
-waitup db:5432  # Uses 60s timeout, 2s interval
-
-# Override with explicit flags
-waitup db:5432 --timeout 30s  # Uses 30s timeout, 2s interval
-```
-
-## Command-Line Options
-
-Complete reference of all configuration options.
-
-### Timing Options
-
-```bash
-# Basic timeout configuration
-waitup target:port --timeout 2m
-waitup target:port --interval 5s  
-waitup target:port --max-interval 30s
-
-# Connection-specific timeout
-waitup target:port --connection-timeout 10s
-
-# Retry limits
-waitup target:port --retry-limit 10
-```
-
-### Strategy Options
-
-```bash
-# Wait for ALL targets (default)
-waitup db:5432 redis:6379 --all
-
-# Wait for ANY target to succeed
-waitup primary-db:5432 backup-db:5432 --any
-```
-
-### HTTP Configuration
-
-```bash
-# Expected status code
-waitup https://api.com/health --expect-status 200
-
-# Custom headers
-waitup https://api.com/health \
-  --header "Authorization:Bearer token" \
-  --header "Content-Type:application/json"
-```
-
-### Output Configuration
-
-```bash
-# Verbose output
-waitup target:port --verbose
-
-# Quiet mode
-waitup target:port --quiet
-
-# JSON output
-waitup target:port --json
-```
-
-## Configuration Patterns
-
-### Development Environment
+### Development
 
 ```bash
 # ~/.bashrc or ~/.zshrc
-export WAITUP_TIMEOUT=60s
+export WAITUP_TIMEOUT=30s
 export WAITUP_INTERVAL=1s
 
-# Quick dev checks
-alias wait-db='waitup localhost:5432'
-alias wait-redis='waitup localhost:6379' 
-alias wait-api='waitup localhost:8080'
+# Quick aliases
+alias wdb='waitup localhost:5432'
+alias wredis='waitup localhost:6379'
+alias wapi='waitup localhost:8080'
 ```
 
-### Production Environment
+### Staging/Production
 
 ```bash
-# Longer timeouts for production
-export WAITUP_TIMEOUT=300s
-export WAITUP_INTERVAL=5s
-export WAITUP_CONNECTION_TIMEOUT=30s
-
-# Use in startup scripts
-waitup postgres:5432 redis:6379 --all --timeout 300s -- npm start
+# /etc/environment or systemd service file
+WAITUP_TIMEOUT=300s
+WAITUP_INTERVAL=5s
+WAITUP_CONNECTION_TIMEOUT=30s
 ```
 
-### CI/CD Environment
+### Environment Files
 
 ```bash
-# GitHub Actions
-env:
-  WAITUP_TIMEOUT: "120s"
-  WAITUP_INTERVAL: "2s"
-  
-run: |
-  waitup localhost:5432 localhost:6379 --all
-  npm test
+# dev.env
+WAITUP_TIMEOUT=30s
+WAITUP_INTERVAL=1s
+
+# prod.env
+WAITUP_TIMEOUT=300s
+WAITUP_INTERVAL=5s
+
+# Usage
+source prod.env
+waitup db:5432 redis:6379 --all
 ```
 
-### Docker Environment
+## Docker Configuration
+
+### Dockerfile
 
 ```dockerfile
-# Set defaults in Dockerfile
 ENV WAITUP_TIMEOUT=120s
 ENV WAITUP_INTERVAL=2s
-
-# Use in entrypoint
 ENTRYPOINT ["waitup", "postgres:5432", "--", "npm", "start"]
 ```
 
-### Kubernetes Environment
+### Docker Compose
 
 ```yaml
-# ConfigMap for waitup settings
+services:
+  app:
+    image: myapp
+    command: ["waitup", "postgres:5432", "redis:6379", "--", "npm", "start"]
+    environment:
+      WAITUP_TIMEOUT: "120s"
+      WAITUP_INTERVAL: "2s"
+```
+
+## Kubernetes Configuration
+
+### ConfigMap
+
+```yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -153,18 +96,50 @@ metadata:
 data:
   WAITUP_TIMEOUT: "300s"
   WAITUP_INTERVAL: "5s"
+  WAITUP_CONNECTION_TIMEOUT: "30s"
+```
 
----
-# Use in Pod
+### Pod Configuration
+
+```yaml
 spec:
-  containers:
-  - name: app
+  initContainers:
+  - name: wait-for-services
+    image: ghcr.io/grok-rs/waitup:latest
+    args: ["postgres:5432", "redis:6379", "--all"]
     envFrom:
     - configMapRef:
         name: waitup-config
 ```
 
-## Advanced Configuration
+## CI/CD Configuration
+
+### GitHub Actions
+
+```yaml
+jobs:
+  test:
+    env:
+      WAITUP_TIMEOUT: "120s"
+      WAITUP_INTERVAL: "2s"
+    steps:
+      - run: waitup localhost:5432 localhost:6379 --all
+      - run: npm test
+```
+
+### GitLab CI
+
+```yaml
+test:
+  variables:
+    WAITUP_TIMEOUT: "120s"
+    WAITUP_INTERVAL: "2s"
+  script:
+    - waitup db:5432 redis:6379 --all
+    - npm test
+```
+
+## Advanced Patterns
 
 ### Exponential Backoff Tuning
 
@@ -175,31 +150,14 @@ waitup slow-service:8080 \
   --max-interval 30s \
   --timeout 5m
 
-# Conservative backoff for unreliable services
-waitup unreliable-service:8080 \
+# Conservative for unreliable services
+waitup unreliable:8080 \
   --interval 5s \
   --max-interval 60s \
   --retry-limit 20
-```
 
-### Multi-Environment Configuration
-
-```bash
-# development.env
-WAITUP_TIMEOUT=30s
-WAITUP_INTERVAL=1s
-
-# staging.env
-WAITUP_TIMEOUT=120s
-WAITUP_INTERVAL=2s
-
-# production.env
-WAITUP_TIMEOUT=300s
-WAITUP_INTERVAL=5s
-
-# Usage
-source production.env
-waitup db:5432 redis:6379 --all
+# Fixed interval (no exponential backoff)
+waitup api:8080 --interval 2s --max-interval 2s
 ```
 
 ### Service-Specific Configuration
@@ -208,186 +166,119 @@ waitup db:5432 redis:6379 --all
 # Database (slow startup)
 waitup postgres:5432 --timeout 120s --interval 5s
 
-# Cache (fast startup)  
+# Cache (fast startup)
 waitup redis:6379 --timeout 30s --interval 1s
 
-# API (health check)
-waitup https://api.com/health --expect-status 200 --timeout 60s
+# External API (with retry limits)
+waitup external-api.com:443 --timeout 60s --retry-limit 10
 ```
 
-## Configuration Validation
-
-waitup validates configuration at startup:
-
-### Valid Configurations
+### Wrapper Functions
 
 ```bash
-# These are valid
-waitup target:port --timeout 60s --interval 1s
-waitup target:port --timeout 60s --max-interval 30s
-waitup target:port --retry-limit 10
-```
-
-### Invalid Configurations
-
-```bash
-# These will fail
-waitup target:port --interval 60s --max-interval 30s  # max < interval
-waitup target:port --timeout 10s --connection-timeout 30s  # connection > total
-waitup target:port --retry-limit 0  # must be > 0
-```
-
-### Configuration Precedence
-
-When the same option is specified multiple ways:
-
-1. **Command-line flag** (highest priority)
-2. **Environment variable** 
-3. **Default value** (lowest priority)
-
-```bash
-# Example with WAITUP_TIMEOUT=60s set
-waitup target:port                    # Uses 60s from env var
-waitup target:port --timeout 30s      # Uses 30s from flag (overrides env)
-```
-
-## Shell Integration
-
-### Bash Completion
-
-```bash
-# Enable completions
-waitup --generate-completion bash > ~/.local/share/bash-completion/completions/waitup
-source ~/.bashrc
-
-# Now tab completion works
-waitup <TAB>  # Shows available options
-```
-
-### Shell Aliases
-
-```bash
-# Useful aliases
-alias wdb='waitup localhost:5432'
-alias wredis='waitup localhost:6379'
-alias wapi='waitup localhost:8080'
-alias wall='waitup localhost:5432 localhost:6379 localhost:8080 --all'
-
-# With custom timeouts
-alias wdb-long='waitup localhost:5432 --timeout 2m'
-alias wapi-quick='waitup localhost:8080 --timeout 10s'
-```
-
-### Shell Functions
-
-```bash
-# Wait for service with custom message
+# wait-for-service.sh
 wait_for() {
-  echo "Waiting for $1..."
-  if waitup "$1" --timeout "${2:-60s}" --verbose; then
-    echo "✓ $1 is ready!"
+  local service=$1
+  local timeout=${2:-60s}
+
+  echo "Waiting for $service..."
+  if waitup "$service" --timeout "$timeout" --verbose; then
+    echo "✓ $service ready"
+    return 0
   else
-    echo "✗ $1 failed to start within ${2:-60s}"
+    echo "✗ $service failed to start"
     return 1
   fi
 }
 
 # Usage
 wait_for "postgres:5432" "2m"
-wait_for "api:8080"
+wait_for "redis:6379"
 ```
 
-## Configuration Files
-
-While waitup doesn't use configuration files directly, you can create wrapper scripts:
-
-### YAML Configuration (via script)
-
-```yaml
-# waitup-config.yml
-default:
-  timeout: "60s"
-  interval: "2s"
-  
-services:
-  database:
-    target: "postgres:5432"
-    timeout: "120s"
-    interval: "5s"
-    
-  cache:
-    target: "redis:6379" 
-    timeout: "30s"
-    interval: "1s"
-```
+### Configuration from File
 
 ```bash
 #!/bin/bash
-# waitup-wrapper.sh
-SERVICE=$1
-CONFIG=$(yq eval ".services.${SERVICE}" waitup-config.yml)
+# config-loader.sh
 
-TARGET=$(echo "$CONFIG" | yq eval '.target' -)
-TIMEOUT=$(echo "$CONFIG" | yq eval '.timeout' -)
-INTERVAL=$(echo "$CONFIG" | yq eval '.interval' -)
+SERVICE=$1
+CONFIG_FILE="services.json"
+
+TARGET=$(jq -r ".services.${SERVICE}.target" "$CONFIG_FILE")
+TIMEOUT=$(jq -r ".services.${SERVICE}.timeout" "$CONFIG_FILE")
+INTERVAL=$(jq -r ".services.${SERVICE}.interval" "$CONFIG_FILE")
 
 waitup "$TARGET" --timeout "$TIMEOUT" --interval "$INTERVAL"
 ```
 
-### JSON Configuration
-
 ```json
 {
   "services": {
-    "web": {
-      "targets": ["api:8080", "worker:8081"], 
-      "timeout": "60s",
-      "strategy": "all"
+    "database": {
+      "target": "postgres:5432",
+      "timeout": "120s",
+      "interval": "5s"
     },
-    "data": {
-      "targets": ["postgres:5432", "redis:6379"],
-      "timeout": "120s", 
-      "strategy": "all"
+    "cache": {
+      "target": "redis:6379",
+      "timeout": "30s",
+      "interval": "1s"
     }
   }
 }
 ```
 
-## Monitoring Configuration
+## Validation Rules
 
-### JSON Output for Monitoring
+### Valid
 
 ```bash
-# Structured output for monitoring tools
+waitup target:port --timeout 60s --interval 1s
+waitup target:port --timeout 60s --max-interval 30s
+waitup target:port --retry-limit 10
+```
+
+### Invalid (will error)
+
+```bash
+# max-interval < interval
+waitup target:port --interval 60s --max-interval 30s
+
+# connection-timeout > timeout
+waitup target:port --timeout 10s --connection-timeout 30s
+
+# retry-limit = 0
+waitup target:port --retry-limit 0
+```
+
+## Monitoring Integration
+
+### JSON Output Parsing
+
+```bash
+# Capture structured output
 RESULT=$(waitup db:5432 redis:6379 --json --timeout 30s)
 
-# Parse with jq
-echo "$RESULT" | jq -r '.success'
-echo "$RESULT" | jq -r '.targets[] | "\(.target): \(.success)"'
+# Parse results
+SUCCESS=$(echo "$RESULT" | jq -r '.success')
+ELAPSED=$(echo "$RESULT" | jq -r '.elapsed_ms')
+ATTEMPTS=$(echo "$RESULT" | jq -r '.total_attempts')
+
+echo "Status: $SUCCESS, Time: ${ELAPSED}ms, Attempts: $ATTEMPTS"
 ```
 
-### Prometheus Integration
-
-```bash
-# Generate metrics
-waitup api:8080 --json | jq -r '
-  .targets[] | 
-  "waitup_check{target=\"\(.target)\",success=\"\(.success)\"} \(.elapsed_ms)"
-' | curl -X POST http://pushgateway:9091/metrics/job/waitup -d @-
-```
-
-### Health Check Scripts
+### Health Check Script
 
 ```bash
 #!/bin/bash
 # health-check.sh
 
-# Load configuration
-source /etc/waitup/config.env
+SERVICES=("db:5432" "redis:6379" "api:8080")
+TIMEOUT=${HEALTH_TIMEOUT:-30s}
 
-# Check services
 for service in "${SERVICES[@]}"; do
-  if ! waitup "$service" --timeout "$HEALTH_TIMEOUT" --quiet; then
+  if ! waitup "$service" --timeout "$TIMEOUT" --quiet; then
     echo "CRITICAL: $service is down"
     exit 2
   fi
@@ -399,43 +290,27 @@ exit 0
 
 ## Best Practices
 
-### 1. Environment-Specific Timeouts
-
+**Environment-specific timeouts:**
 ```bash
 # Development (fast feedback)
-export WAITUP_TIMEOUT=30s
-export WAITUP_INTERVAL=1s
+export WAITUP_TIMEOUT=30s WAITUP_INTERVAL=1s
 
-# Production (resilient)  
-export WAITUP_TIMEOUT=300s
-export WAITUP_INTERVAL=5s
+# Production (resilient)
+export WAITUP_TIMEOUT=300s WAITUP_INTERVAL=5s
 ```
 
-### 2. Service-Specific Configuration
-
+**Graceful degradation:**
 ```bash
-# Fast services
+waitup primary:8080 --timeout 30s || \
+waitup backup:8080 --timeout 30s || \
+exit 1
+```
+
+**Resource-appropriate timeouts:**
+```bash
+# Light services
 waitup redis:6379 --timeout 30s
 
-# Slow services
-waitup postgres:5432 --timeout 120s --interval 5s
-
-# External services  
-waitup external-api.com:443 --timeout 60s --retry-limit 10
+# Heavy services (databases with migrations)
+waitup postgres:5432 --timeout 180s --interval 10s
 ```
-
-### 3. Graceful Degradation
-
-```bash
-# Primary service with fallback
-waitup primary-api:8080 --timeout 30s || \
-waitup backup-api:8080 --timeout 30s || \
-(echo "All APIs unavailable" && exit 1)
-```
-
-## Related Documentation
-
-- [🏠 Home](Home) - Project overview
-- [⚙️ CLI Reference](CLI-Reference) - Complete command reference
-- [📝 Examples](Examples) - Usage examples
-- [🔍 Troubleshooting](Troubleshooting) - Common issues
